@@ -1,11 +1,12 @@
 // brewsim.cpp -- offline alchemy table for Theatrical Autobrew's scheduler (src/brew_logic.h), next to the
 // hourglass sequence of 1.0.2 for comparison.  Portable C++17, no game needed.
-//   brewsim <alch_recipes.txt> [runs per recipe] [seed] [v]
+//   brewsim <alch_recipes.txt> [runs per recipe] [seed] [v|p|r] [recipe]
 // Rules (libKCD2 notes on C_Alchemy): heat rises to 1.0 in 3 s on the fire and holds (weak boil); a bellows squeeze
 // sets it to 2.0, falling back to 1.0 in 6 s (strong boil); each pot record collects weak or strong seconds while the
 // pot is on the fire and not swinging; a step passes if |1 - seconds/(10*turns)| <= tolerance.
-// Animation lengths are NOT known offline: every run draws them at random around a guess, so totals are
-// estimates, while the boil errors show whether the scheduler copes with whatever it meets.
+// Action lengths are those of a 1.1.0 in-game log (build 0x6A39042B), +-3 % per run; the ones never seen there
+// (shelf slots 3-6, herb -> plate, hourglass) +-30 %.  Mode r draws everything +-25 % instead, to test robustness.
+// The mod is not told the drawn values: it starts from its own defaults and measures.
 #include "../src/brew_logic.h"
 #include <cstring>
 #include <cstdlib>
@@ -41,15 +42,16 @@ struct Sim : Table {
     struct Rec { int ing; bool milled; float weak=0, strong=0; bool base=false; };
     struct Slot { bool on=false; int verb=0; float t=0, len=0, fx=0; bool fired=false; } slot;
     std::vector<Ing> ing; std::vector<int> stock; std::vector<Rec*> potV, mortar, bowl, held; std::vector<Rec*> all;
-    int st=21; bool fire=false, mov=false, finished=false, noPlate=false, verbose=false; float X=0.01f, sand=0, clockS=0; std::string fail;
+    int st=21; bool fire=false, mov=false, finished=false, noPlate=false, verbose=false; float X=0.01f, sand=0, clockS=0, idle=0; std::string fail;
     int finishVerb=0;
-    // animation lengths (seconds) and the moment the effect happens
-    float dPour,dTake,dPut,dGrind,dMove,dBell,dFlip, fPut,fMove0,fMove1,fBell,fFlip;
-    void init(const Recipe& r,float spread){
+    struct Len { float take[6], pour, mortar, grind, plate[2], pot[3], latPot[3], takeP, lower, land, lift, latLift, bell, latBell, flip, takeK; } L;
+    void init(const Recipe& r,bool rough){
         ing=r.ing; stock.clear(); for(auto& i:ing) stock.push_back(i.qty);
-        dPour=around(3.f,spread); dTake=around(1.6f,spread); dPut=around(1.7f,spread); dGrind=around(4.5f,spread); dMove=around(1.7f,spread);
-        dBell=around(1.7f,spread); dFlip=around(1.8f,spread);
-        fPut=dPut*(.35f+.3f*rnd()); fMove0=dMove*(.1f+.2f*rnd()); fMove1=dMove*(.75f+.15f*rnd()); fBell=dBell*(.4f+.4f*rnd()); fFlip=dFlip*(.4f+.3f*rnd());
+        auto k=[&](float v){ return around(v,rough? .25f:.03f); }; auto u=[&](float v){ return around(v,rough? .4f:.3f); };
+        L.take[0]=k(2.28f); L.take[1]=k(1.85f); for(int i=2;i<6;i++) L.take[i]=u(2.1f);
+        L.pour=k(r.base==3? 8.48f:6.35f); L.mortar=k(1.68f); L.grind=k(9.29f); L.plate[0]=u(2.3f); L.plate[1]=k(5.66f);
+        L.pot[0]=k(2.33f); L.pot[1]=k(4.59f); L.pot[2]=k(5.93f); L.latPot[0]=k(.68f); L.latPot[1]=k(.89f); L.latPot[2]=k(1.16f);
+        L.takeP=k(1.28f); L.lower=k(3.45f); L.land=L.lower*.652f; L.lift=k(2.52f); L.latLift=k(.77f); L.bell=k(3.40f); L.latBell=k(1.02f); L.flip=u(2.5f); L.takeK=k(3.28f);
     }
     int verbMeaning(int v){                          // 0 = not possible
         if(st==21){
@@ -71,9 +73,13 @@ struct Sim : Table {
         what=verbMeaning(v); if(!what){ fail="illegal verb"; return; }
         if(verbose) printf("  %6.2f  verb %2d (%d)  heat %.2f fire %d\n",clockS,v,what,X,fire);
         slot=Slot(); slot.on=true; slot.verb=v;
-        switch(what){ case 9: slot.len=dPour; slot.fx=dPour*.6f; break; case 1: case 4: case 8: case 13: slot.len=dTake; slot.fx=dTake*.5f; break;
-            case 2: slot.len=dGrind; slot.fx=dGrind*.7f; break; case 5: slot.len=dMove; slot.fx=fMove0; break; case 6: slot.len=dBell; slot.fx=fBell; break;
-            case 7: slot.len=dFlip; slot.fx=fFlip; break; default: slot.len=dPut; slot.fx=fPut; }
+        switch(what){ case 9: slot.len=L.pour; slot.fx=L.pour*.6f; break; case 1: slot.len=L.take[v-7]; slot.fx=slot.len*.5f; break;
+            case 4: slot.len=L.takeP; slot.fx=slot.len*.5f; break; case 8: case 13: slot.len=L.takeK; slot.fx=1; break;
+            case 2: slot.len=L.grind; slot.fx=L.grind*.7f; break; case 5: slot.len=fire? L.lift:L.lower; slot.fx=fire? L.latLift:.3f; break;
+            case 6: slot.len=L.bell; slot.fx=L.latBell; break; case 7: slot.len=L.flip; slot.fx=L.flip*.5f; break;
+            case 10: { int k=st==0? 1 : st==2? 2 : 0; slot.len=L.pot[k]; slot.fx=L.latPot[k]; break; }
+            case 11: slot.len=L.mortar; slot.fx=slot.len*.5f; break; case 12: slot.len=L.plate[st==2]; slot.fx=slot.len*.4f; break;
+            default: slot.len=.1f; slot.fx=.05f; }
         if(what==3||what==14){ finished=true; finishVerb=v; }
     }
     void effect(){
@@ -92,8 +98,8 @@ struct Sim : Table {
         else if(what==13){ if(st==2) mortar=held; else if(st==0) bowl=held; else stock[st-7]++; held.clear(); st=21; }
     }
     void step(float dt){
-        clockS+=dt;
-        if(slot.on){ slot.t+=dt; if(!slot.fired && slot.t>=slot.fx){ slot.fired=true; effect(); } if(what==5 && mov && slot.t>=fMove1){ mov=false; fire=!fire; } if(slot.t>=slot.len) slot.on=false; }
+        clockS+=dt; if(!slot.on) idle+=dt;
+        if(slot.on){ slot.t+=dt; if(!slot.fired && slot.t>=slot.fx){ slot.fired=true; effect(); } if(what==5 && mov && slot.t>=(fire? L.lift*.85f : L.land)){ mov=false; fire=!fire; } if(slot.t>=slot.len) slot.on=false; }
         if(sand>0) sand=std::max(0.f,sand-dt/10.f);
         bool heatOn=fire && !mov && !potV.empty();
         if(heatOn){ if(X<1.f) X=std::min(1.f,X+dt/3.f); else if(X>1.f) X=std::max(1.f,X-dt/6.f);
@@ -157,40 +163,64 @@ struct Old {
     }
 };
 
-struct Stat { double t=0, err=0, zero=0; int fails=0, over10=0, over20=0, n=0; };
-int main(int argc,char** argv){
-    if(argc<2){ printf("brewsim <alch_recipes.txt> [runs] [seed] [v]\n"); return 2; }
-    auto rs=load(argv[1]); int runs=argc>2? atoi(argv[2]):200; g_rng=argc>3? (uint32_t)atoi(argv[3]):1; bool verb=argc>4 && strchr(argv[4],'v'), noPlate=argc>4 && strchr(argv[4],'p');
-    int only=argc>5? atoi(argv[5]) : 0; const float DT=1/60.f; int bad=0; Stat sumN,sumO;
-    printf("recipe | 1.0.2: time  worst err  >20%% | new: time  worst err: 1st brew, later  0-turn boil  >10%%  fails | saved\n");
-    for(auto& r:rs){ if(only && r.id!=only) continue;
-        Stat N,O; double firstErr=0;
-        for(int k=0;k<runs;k++){
-            uint32_t seed=g_rng;
-            { Sim t; t.init(r,.35f); Old o; o.build(r); while(!t.finished && t.clockS<400){ o.tick(t); t.step(DT); }
-              float z, e=t.finished? t.grade(r,z):9; O.t+=t.clockS; O.err=std::max(O.err,(double)e); O.over20+=e>.2f; O.n++; }
-            uint32_t after=g_rng; g_rng=seed;
-            // the same animation lengths; brew twice with one Timing: the first run starts from the defaults, the second has learned
-            Timing T; Sim ref; ref.init(r,.35f);
-            for(int pass=0;pass<2;pass++){
-                Sim t; t.ing=ref.ing; t.stock=ref.stock; t.dPour=ref.dPour; t.dTake=ref.dTake; t.dPut=ref.dPut; t.dGrind=ref.dGrind; t.dMove=ref.dMove; t.dBell=ref.dBell; t.dFlip=ref.dFlip;
-                t.fPut=ref.fPut; t.fMove0=ref.fMove0; t.fMove1=ref.fMove1; t.fBell=ref.fBell; t.fFlip=ref.fFlip; t.noPlate=noPlate; t.verbose=verb && !k && pass;
-                Brewer b; if(!b.plan(r.ing,r.base,r.distill,r.milled,&T)){ if(!k&&!pass) printf("%d: NOT PLANNED\n",r.id); N.fails++; continue; }
-                Brewer::Result res=Brewer::Running; while(res==Brewer::Running && t.clockS<400 && t.fail.empty()){ res=b.tick(t,1000+(uint64_t)(t.clockS*1000)); t.step(DT); }
-                float z=0, e=res==Brewer::Done? t.grade(r,z):9;
-                if(e>=9){ if(!N.fails) printf("%d: FAILED run %d pass %d: %s %s (%s)\n",r.id,k,pass,b.error,t.fail.c_str(),b.phaseName()); N.fails++; continue; }
-                if(pass) N.t+=t.clockS, N.n++; else firstErr=std::max(firstErr,(double)e);
-                if(pass) N.err=std::max(N.err,(double)e);
-                N.zero=std::max(N.zero,(double)z); N.over10+=e>.1f;
-                if(t.verbose){ char s[512]; b.report(s,sizeof s); printf("  %6.2f  %s\n",t.clockS,s); }
-            }
-            g_rng=after;
-        }
-        double tn=N.n? N.t/N.n:0, to=O.t/O.n; bad+=N.fails;
-        printf("%6d | %11.1f %9.0f%% %5.0f%% | %9.1f %8.1f%% %8.1f%% %10.1fs %6d %6d | %5.1f s\n",r.id,to,O.err*100,100.*O.over20/O.n,tn,firstErr*100,N.err*100,N.zero,N.over10,N.fails,to-tn);
-        sumN.t+=tn; sumO.t+=to; sumN.over10+=N.over10; sumN.err=std::max(sumN.err,N.err); sumO.err=std::max(sumO.err,firstErr); sumO.over20+=O.over20; sumO.n+=O.n; sumN.zero=std::max(sumN.zero,N.zero);
+// ---- the "Perfect brew" sequences of the Fandom wiki, each step as soon as the last animation allows ----
+// B pour, 0K herb 0 into the pot, 0M into the mortar, 0D onto the dish, GK / GD grind and move, DK dish into the pot,
+// L lower, R raise, Q bellows, Wn wait n seconds, F finish.
+struct Wiki { int id; const char* name; const char* steps; };
+static const Wiki WIKI[]={
+    {14,"Marigold decoction","1M B 0K L 1M GD R DK F"}, {52,"Lion perfume","B 0K 0K 1M L 1M GD R DK F"},
+    {2,"Artemisia","B 1K 0M 0M L GK W15 R F"}, {3,"Digestive potion","B 1K 1K L 0M GK 2M R GK F"},
+    {6,"Fox","B 0M 1M GK 2D L 3M GD DK W5 R F"}, {5,"Bane poison","B 0K L 1M 1M GK Q Q Q Q Q Q Q Q R 2K F"},
+    {27,"Buck's Blood","B 2K 0M GK L W8 1K Q Q Q R F"}, {50,"Painkiller brew","B 0M 0M 0M GK 2K L Q 1K R F"},
+    {53,"Mintha perfume","B 0M 0M 0M 2M GK L W18 1K Q Q Q Q R F"} };
+static bool follow(Sim& t,const Recipe& r,const char* steps){
+    std::vector<std::pair<int,float>> v;                                // (verb, seconds to wait first)
+    for(const char* p=steps;*p;){
+        char a=p[0], b=p[1]; auto to=[](char c){ return c=='K'? (int)VPot : c=='M'? (int)VMortar : (int)VBowl; };
+        if(a=='B') v.push_back({13+r.base,0}); else if(a=='L'||a=='R') v.push_back({VMovePot,0}); else if(a=='Q') v.push_back({VBellows,0});
+        else if(a=='W') v.push_back({-1,(float)atof(p+1)});
+        else if(a=='F'){ if(!r.milled) v.push_back({VTakePot,0}); v.push_back({r.milled? VMortar : r.distill? VDistill : VPot,0}); }
+        else { v.push_back({a=='G'? (int)VMortar : a=='D'? (int)VBowl : 7+(a-'0'),0}); v.push_back({to(b),0}); }
+        while(*p && *p!=' ') p++; while(*p==' ') p++;
     }
-    printf("all: mean %.1f s -> %.1f s; 1.0.2 over 20%% in %.0f%% of brews; new worst error %.1f%% (first brew), %.1f%% (later), 0-turn boil %.1f s, failures %d\n",
-        sumO.t/rs.size(),sumN.t/rs.size(),100.*sumO.over20/sumO.n,sumO.err*100,sumN.err*100,sumN.zero,bad);
+    size_t i=0; float w=0;
+    while(!t.finished && t.clockS<300){
+        if(!t.busy() && i<v.size()){ if(v[i].first<0){ w+=1/60.f; if(w>=v[i].second){ w=0; i++; } } else if(t.can(v[i].first)) t.perform(v[i++].first); }
+        t.step(1/60.f);
+    }
+    return t.finished;
+}
+
+struct Stat { double t=0, err=0, idle=0, zero=0; int over10=0, over20=0, fails=0, n=0;
+    void add(double T,double I,double e,double z){ t+=T; idle+=I; err=std::max(err,e); zero=std::max(zero,z); over10+=e>.1; over20+=e>.2; n++; } };
+int main(int argc,char** argv){
+    if(argc<2){ printf("brewsim <alch_recipes.txt> [runs] [seed] [v = trace, p = no plate, r = rough timings] [recipe]\n"); return 2; }
+    auto rs=load(argv[1]); int runs=argc>2? atoi(argv[2]):200; g_rng=argc>3? (uint32_t)atoi(argv[3]):1;
+    const char* o=argc>4? argv[4]:""; bool verb=strchr(o,'v')!=nullptr, noPlate=strchr(o,'p')!=nullptr, rough=strchr(o,'r')!=nullptr;
+    int only=argc>5? atoi(argv[5]) : 0, bad=0, cnt=0; const float DT=1/60.f; double sumO=0,sumN=0,e1=0,e2=0,z2=0;
+    printf("recipe | 1.0.2: time >20%% off | new: time  idle  worst err: 1st brew, later  0-turn boil  fails | wiki: time  worst err  0-turn boil\n");
+    for(auto& r:rs){ if(only && r.id!=only) continue; cnt++;
+        Stat O,A,B,K; const Wiki* wk=nullptr; for(auto& w:WIKI) if(w.id==r.id) wk=&w;
+        for(int k=0;k<runs;k++){
+            Sim ref; ref.init(r,rough); float z;
+            { Sim t; t.ing=ref.ing; t.stock=ref.stock; t.L=ref.L; Old q; q.build(r); while(!t.finished && t.clockS<400){ q.tick(t); t.step(DT); } float e=t.finished? t.grade(r,z):9; O.add(t.clockS,0,e,0); }
+            if(wk){ Sim t; t.ing=ref.ing; t.stock=ref.stock; t.L=ref.L; float e=follow(t,r,wk->steps)? t.grade(r,z):9; K.add(t.clockS,t.idle,e,z); }
+            Timing T;                                                   // two brews with one Timing: defaults, then measured
+            for(int pass=0;pass<2;pass++){
+                Sim t; t.ing=ref.ing; t.stock=ref.stock; t.L=ref.L; t.noPlate=noPlate; t.verbose=verb && !k && pass;
+                AutoBrewer b; if(!b.plan(r.ing,r.base,r.distill,r.milled,&T)){ if(!k&&!pass) printf("%d: NOT PLANNED\n",r.id); (pass?B:A).fails++; bad++; continue; }
+                Brewer::Result res=Brewer::Running; while(res==Brewer::Running && t.clockS<400 && t.fail.empty()){ res=b.tick(t,1000+(uint64_t)(t.clockS*1000)); t.step(DT); }
+                z=0; float e=res==Brewer::Done? t.grade(r,z):9;
+                if(e>=9){ if(!A.fails) printf("%d: FAILED run %d pass %d: %s %s (%s)\n",r.id,k,pass,b.error(),t.fail.c_str(),b.phaseName()); A.fails++; bad++; continue; }
+                (pass?B:A).add(t.clockS,b.idleSeconds(),e,z);
+                if(t.verbose){ char s[512]; b.report(s,sizeof s); printf("  %6.2f  %s\n",t.clockS,s); b.describe(s,sizeof s); printf("          %s\n",s); }
+            }
+        }
+        double tn=B.n? B.t/B.n:0, to=O.t/O.n; z2=std::max(z2,B.zero); e1=std::max(e1,A.err); e2=std::max(e2,B.err); sumO+=to; sumN+=tn;
+        printf("%6d | %11.1f %7.0f%% | %9.1f %5.1f %9.1f%% %7.1f%% %10.1fs %6d |",r.id,to,100.*O.over20/O.n,tn,B.n? B.idle/B.n:0,A.err*100,B.err*100,B.zero,A.fails+B.fails);
+        if(wk) printf(" %8.1f %9.0f%% %10.1fs  %s",K.t/K.n,K.err*100,K.zero,wk->name);
+        printf("\n");
+    }
+    printf("all: mean %.1f s -> %.1f s; worst error %.1f%% (first brew), %.1f%% (later), 0-turn boil %.1f s, failures %d\n",sumO/cnt,sumN/cnt,e1*100,e2*100,z2,bad);
     return bad? 1:0;
 }
