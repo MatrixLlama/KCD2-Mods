@@ -1,4 +1,4 @@
-THEATRICAL AUTOBREW 1.1.0 - Kingdom Come: Deliverance II
+THEATRICAL AUTOBREW 1.2.0 - Kingdom Come: Deliverance II
 by Flubbermunchkin - an adaptation of Autobrew by JerryYOJ
 
 Open a recipe in the alchemy book, press F8, and Henry brews it - visibly, step by step, in real
@@ -40,10 +40,13 @@ HOW TO USE
 
 SETTINGS  (Mods\theatrical_autobrew\KCSE\Plugins\kcd2_alchemy.ini)
   [Keys]    Brew=F8         start/stop key (F1-F12, a letter or digit, or a symbol key such as ])
-  [Options] DebugLog=0      1 = detailed log for bug reports
+  [Options] BoilShorter=10  boil this many percent shorter than the recipe says, 0-15 (0 = exact);
+                            the game accepts 20 % either way at the lowest alchemy level
+            DebugLog=0      1 = detailed log for bug reports
 
 TESTED
-  1.1.0: offline simulation of every recipe only. 1.0.x in game: weak and strong boils, distilled
+  1.2.0: offline simulation of every recipe, with action lengths measured in game. 1.1.0 in game:
+  Bowman's Brew and Marigold Decoction, Henry quality. 1.0.x in game: weak and strong boils, distilled
   potions and powders (for example Bowman's Brew, Buck's Blood,
   Chamomile Concoction, lead shot). Brews come out at the quality Henry's skill and perks allow.
 
@@ -53,7 +56,8 @@ KNOWN ISSUES AND LIMITATIONS
   - Recipes with steps the mod cannot perform are refused (see the log).
   - Henry does not turn the hourglass: the game does not look at it, only at how long each
     ingredient boiled. The log line "boiled:" shows those times against the recipe's.
-  - The first brew of a session measures how long the animations take; later ones are more exact.
+  - While Henry pours the base, the mod rehearses the recipe a few dozen ways and picks the fastest;
+    the log line "plan:" shows it. Some waiting remains where the boil outlasts all other work.
   - If the brew is interrupted (you leave the table, open a menu, get attacked), the mod stops;
     finish by hand or reset the table and start again.
   - Mods that change the alchemy minigame or recipes may not be compatible.
@@ -78,6 +82,12 @@ LICENSE
   ported Autobrew parts, is available as a separate download on the Nexus page.
 
 CHANGES
+  1.2.0  - Faster brews: herbs that would not be ready in time are put in the mortar or on the plate
+           before the boil starts, the pot can go down before the last herb is in, and recipes whose
+           strong boil can come first start with the bellows. The mod works out the best way for each
+           recipe from how long Henry's actions really take.
+         - Boils are 10 % shorter than the recipe says, well within the game's tolerance (BoilShorter=).
+         - Fixed: a herb that was slightly late could be added much too early (rare).
   1.1.0  - Boiling is timed on the game's own boil clock of each ingredient. The hourglass is no
            longer turned: the pot went on boiling during every turn, which could over-boil a brew.
          - The next ingredients are fetched and ground while the pot boils, waiting on the plate if
