@@ -21,9 +21,11 @@ cl /nologo /O2 tools\selftest.cpp /Foout\obj\ /Feout\dev\selftest.exe || exit /b
 cl /nologo /O2 tools\routetest.cpp /Foout\obj\ /Feout\dev\routetest.exe || exit /b 1
 cl /nologo /O2 tools\markertest.cpp /Foout\obj\ /Feout\dev\kc_markertest.exe || exit /b 1
 cl /nologo /O2 /EHsc tools\sharpsim.cpp /Foout\obj\ /Feout\dev\sharpsim.exe || exit /b 1
+cl /nologo /std:c++17 /O2 /EHsc tools\brewsim.cpp /Foout\obj\ /Feout\dev\brewsim.exe || exit /b 1
 cl /nologo /O2 /EHsc tools\forgesim.cpp /Foout\obj\ /Feout\dev\forgesim.exe || exit /b 1
 del /q out\*.exp out\*.lib out\dev\*.exp out\dev\*.lib 2>nul
 for %%m in (autolockpick autodice autopickpocket autofollow automarksman) do (
   call theatrical\%%m\build.bat || exit /b 1
 )
 echo Build OK.
+
