@@ -264,7 +264,7 @@ static const WORD SC_R=0x13;
 enum Phase { Idle, Closing, Arming, Cooking };
 static Phase    g_phase=Idle;
 static uint32_t g_recipeId=0;
-static brew::Brewer g_brewer; static brew::Timing g_timing;            // g_timing: measured action lengths, kept for the session
+static brew::AutoBrewer g_brewer; static brew::Timing g_timing;            // g_timing: measured action lengths, kept for the session
 static uint64_t g_t=0, g_stall=0;
 static kc::Hotkey g_key;
 static int      g_insane=0; static bool g_dead=false;
@@ -333,17 +333,22 @@ static void tick(void* alc){
         GameTable t; t.alc=alc; t.r=find_recipe(g_recipeId);
         if(!t.r){ to_idle("lost recipe"); break; }
         g_step="brewing";
+        bool planned=g_brewer.planned();
         brew::Brewer::Result res=g_brewer.tick(t,now);
+        if(!planned && g_brewer.planned()){ char d[256]; g_brewer.describe(d,sizeof d); logf("%s",d); }
         if(res==brew::Brewer::Running) break;
         char rep[768]; g_brewer.report(rep,sizeof rep);
         logf("boiled: %s",rep);                                      // seconds reached / seconds the recipe asks for
         if(res==brew::Brewer::Failed){
             logf("stalled: state %d mode %d pot on fire %d heat %.2f",pGetState(alc),mode,(int)F<uint8_t>(alc,O_POTONFIRE),F<float>(alc,O_FIRE));
-            to_idle(g_brewer.error); break;
+            to_idle(g_brewer.error()); break;
         }
         log_pot(alc,"at the finish");
-        KC_DLOG("action lengths: take %.2f mortar %.2f grind %.2f plate %.2f pot %.2f take plate %.2f move pot %.2f bellows %.2f | delays: pot %.2f lift %.2f bellows %.2f",
-            g_timing.dur[0],g_timing.dur[1],g_timing.dur[2],g_timing.dur[3],g_timing.dur[4],g_timing.dur[5],g_timing.dur[6],g_timing.dur[7],g_timing.latPot,g_timing.latLift,g_timing.latBellows);
+        const float* d=g_timing.dur; const float* l=g_timing.latPot;
+        KC_DLOG("action lengths: take %.2f %.2f %.2f | %.2f %.2f %.2f, into mortar %.2f, grind %.2f, herb to plate %.2f, mortar to plate %.2f, into pot: herb %.2f plate %.2f mortar %.2f, take plate %.2f, lower %.2f, lift %.2f, bellows %.2f",
+            d[0],d[1],d[2],d[3],d[4],d[5],d[brew::AMortar],d[brew::AGrind],d[brew::APlateHerb],d[brew::APlateMortar],d[brew::APotHerb],d[brew::APotPlate],d[brew::APotMortar],d[brew::ATakePlate],d[brew::ALower],d[brew::ALift],d[brew::ABellows]);
+        KC_DLOG("delays: into pot %.2f %.2f %.2f, off the fire %.2f, on the fire %.2f, bellows %.2f",l[0],l[1],l[2],g_timing.latLift,g_timing.latLand,g_timing.latBellows);
+        logf("%.1f s from pouring the base to the finish, %.1f s of it waiting",g_brewer.seconds(),g_brewer.idleSeconds());
         logf("brew finished (recipe %u)",g_recipeId); to_idle(nullptr);
         break;
     }
@@ -387,7 +392,8 @@ static DWORD WINAPI Init(LPVOID){
     g_key.vk=kc::ini_key("Brew",VK_F8);
     HMODULE h=kc::wait_game(); if(!h){ logf("abort: WHGame.dll not loaded"); return 0; }
     kc::Resolver R; R.im.load(h); B=R.im.base;
-    logf("start v1.1.0 (game ts 0x%08X)",R.im.timestamp);
+    g_timing.cut=std::min(15,std::max(0,kc::ini_int("Options","BoilShorter",10)))/100.f;
+    logf("start v1.2.0 (game ts 0x%08X)",R.im.timestamp);
     Found f{};
     if(!resolve(R,f)){ logf("disabled: this game version is not supported yet - nothing was changed"); return 0; }
     pPerformVerb=(PerformVerb_t)f.perform; pCanPerformVerb=(CanPerformVerb_t)f.can;
@@ -403,6 +409,6 @@ static DWORD WINAPI Init(LPVOID){
     char kn[16]; logf("ready (%s on a recipe page)",kc::key_name(g_key.vk,kn,sizeof kn));
     return 0;
 }
-KC_PLUGIN("Theatrical Autobrew", KC_AUTHOR, 110)
+KC_PLUGIN("Theatrical Autobrew", KC_AUTHOR, 120)
 BOOL WINAPI DllMain(HINSTANCE h,DWORD r,LPVOID){ if(r==DLL_PROCESS_ATTACH){ DisableThreadLibraryCalls(h); g_self=h; KC_START(Init); } return TRUE; }
 
