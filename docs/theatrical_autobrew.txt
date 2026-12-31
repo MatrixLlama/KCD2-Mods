@@ -1,10 +1,10 @@
-THEATRICAL AUTOBREW 1.0.2 - Kingdom Come: Deliverance II
+THEATRICAL AUTOBREW 1.1.0 - Kingdom Come: Deliverance II
 by Flubbermunchkin - an adaptation of Autobrew by JerryYOJ
 
 Open a recipe in the alchemy book, press F8, and Henry brews it - visibly, step by step, in real
-time: he pours the base, grinds and adds each ingredient, sets the pot on the fire, waits for the
-boil, turns the hourglass once per recipe turn, works the bellows for strong boils, and distils or
-pours the result. There are no instant results; the brew takes as long as it would by hand.
+time: he pours the base, sets the pot on the fire, grinds the next ingredients while it boils and adds
+each one when exactly its own boiling time is left, works the bellows for strong boils, and distils
+or pours the result. There are no instant results, but no step waits that does not have to.
 
 BASED ON AUTOBREW BY JerryYOJ
   This mod is not an original work. It is an adaptation ("child") of Autobrew by JerryYOJ:
@@ -43,15 +43,17 @@ SETTINGS  (Mods\theatrical_autobrew\KCSE\Plugins\kcd2_alchemy.ini)
   [Options] DebugLog=0      1 = detailed log for bug reports
 
 TESTED
-  Weak and strong boils, distilled potions and powders (for example Bowman's Brew, Buck's Blood,
+  1.1.0: offline simulation of every recipe only. 1.0.x in game: weak and strong boils, distilled
+  potions and powders (for example Bowman's Brew, Buck's Blood,
   Chamomile Concoction, lead shot). Brews come out at the quality Henry's skill and perks allow.
 
 KNOWN ISSUES AND LIMITATIONS
   - Only tested with the Steam version of the game (1.5.x, build 15693).
   - Brews one batch per key press (no looping).
   - Recipes with steps the mod cannot perform are refused (see the log).
-  - Each boiling turn takes slightly longer than the hourglass itself, because the mod waits for
-    the pot to boil before turning it; this has not affected quality in testing.
+  - Henry does not turn the hourglass: the game does not look at it, only at how long each
+    ingredient boiled. The log line "boiled:" shows those times against the recipe's.
+  - The first brew of a session measures how long the animations take; later ones are more exact.
   - If the brew is interrupted (you leave the table, open a menu, get attacked), the mod stops;
     finish by hand or reset the table and start again.
   - Mods that change the alchemy minigame or recipes may not be compatible.
@@ -76,6 +78,10 @@ LICENSE
   ported Autobrew parts, is available as a separate download on the Nexus page.
 
 CHANGES
+  1.1.0  - Boiling is timed on the game's own boil clock of each ingredient. The hourglass is no
+           longer turned: the pot went on boiling during every turn, which could over-boil a brew.
+         - The next ingredients are fetched and ground while the pot boils, waiting on the plate if
+           needed, and are added without taking the pot off the fire.
   1.0.2  - The key setting now accepts symbol keys such as ] or [; a key value the mod
            does not understand is reported in the log instead of silently using the default.
   1.0.1  - Improved ingredient quality handling and diagnostics.
