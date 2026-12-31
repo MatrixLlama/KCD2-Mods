@@ -65,7 +65,7 @@ src/kcd2_common.h    shared runtime: signature scanner, RTTI lookup, fail-safe r
 src/autotravel.cpp   Horse Route Follow    -> kcd2_autotravel.dll
 src/hardcore_markers.cpp  Hardcore Map Markers  -> kcd2_hardcore_markers.dll
 src/autoforge.cpp    Theatrical AutoForge  -> kcd2_autoforge.dll
-src/alchemy.cpp      Theatrical Autobrew   -> kcd2_alchemy.dll
+src/alchemy.cpp      Theatrical Autobrew   -> kcd2_alchemy.dll (sequencing: src/brew_logic.h)
 src/autosharpen.cpp  Theatrical AutoSharpening -> kcd2_autosharpen.dll
 theatrical/<mod>/    the Theatrical Collection: autolockpick, autodice, automarksman, autopickpocket, autofollow,
                      each with its own src/ (and copy of kcd2_common.h), build.bat, simulator, check_sigs.py,
@@ -76,6 +76,7 @@ tools/
   mksig.py, whimg.py, xref.py    generate update-tolerant signatures from WHGame.dll (capstone, pefile)
   selftest.cpp                   resolve every signature of a mod against a WHGame.dll, offline
   routetest.cpp, sim_route.py    run the horse route planner offline
+  brewsim.cpp                    run Autobrew's scheduler (src/brew_logic.h) over every recipe
   forgesim.cpp, sharpsim.cpp     run AutoForge / AutoSharpening against a simulated minigame
   gen_graph.py, ubernav.py       road graphs from the game's ubernav.tmm road data
   gen_recipes.py                 recipe table from the game's AlchemyRecipe.xml
