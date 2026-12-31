@@ -6,13 +6,15 @@
 // Projects/Autobrew/src/core/Executor.cpp BuildPlan + tasks/Tick/Tick.cpp.  Differences:
 //   * natives are found by byte signature / RTTI at startup (kcd2_common.h), no address library;
 //   * recipe conditions come from alch_recipes.txt (generated offline from AlchemyRecipe.xml);
-//   * boiling is theatrical: every recipe turn = one native TurnSandglass verb, then the pot
-//     stays on the fire until the game's own sand level (C_Alchemy+0x338) has run from full to 0;
+//   * the order and timing of the steps come from brew_logic.h: boiling is timed on the boil seconds
+//     the game keeps for each ingredient in the pot (what it grades), the hourglass is not used, and
+//     the next ingredients are prepared while the pot boils;
 //   * no deliberate-mistake engine, no looping.
 // Use: open a recipe page in the alchemy book, press F8 (kcd2_alchemy.ini).  F8 again stops.
 // Log: kcd2_alchemy.log next to the DLL.
 
 #include "kcd2_common.h"
+#include "brew_logic.h"
 #include <string>
 #include <algorithm>
 
@@ -64,13 +66,13 @@ static uintptr_t         vtCryAction, vtItemSystem;   // RTTI vtables for runtim
 typedef void (*Reset_t)(void*);
 static Reset_t           pReset;
 
-enum Verb { TakePot=5, UsePot=6, UseMortar=2, Distill=4, TurnSandglass=1, UseBellows=18, MovePotBack=20, TakeHerb1=7, TakeSpecial1=10, OpenBook=19, VNone=21, PourSpiritus=13 };
-enum { MODE_BREWING=2, MODE_READING=4, STATE_IDLE=21, STATE_HOLDPOT=5, SLOT_VERB=1 };
+enum Verb { TakeHerb1=7, TakeSpecial1=10, OpenBook=19, VNone=21 };        // the brewing verbs are in brew_logic.h
+enum { MODE_BREWING=2, MODE_READING=4, STATE_IDLE=21, SLOT_VERB=1 };
 
 // C_Alchemy field offsets
 static const uintptr_t O_ACTOR=0x18, O_CONTEXT=0x30, O_DIRECTOR=0x78, O_HERBKEY=0x120, O_KINDENT=0x150,
     O_SPECKEY=0x2D0, O_MODE=0x300, O_FIRE=0x320, O_SAND=0x338, O_POTONFIRE=0x428, O_POTMOVING=0x429, O_BOILSTATE=0x440,
-    O_BUCKETS=0x470, O_PENDING=0x688, O_QCOEF=0x6D0;
+    O_BUCKETS=0x470, O_QCOEF=0x6D0;
 
 static const char* volatile g_step="";
 using kc::logf;
@@ -192,11 +194,6 @@ static uint32_t open_recipe_id(void* alc){
     return F<uint32_t>(book,0x130);
 }
 static const char* context(void* alc){ const char* s=F<const char*>(alc,O_CONTEXT); return s?s:""; }
-static void* pot_base_record(void* alc){
-    auto* v=(std::vector<void*>*)((char*)alc+O_BUCKETS+6*sizeof(std::vector<void*>));
-    for(void* r:*v) if(r && F<uint8_t>(r,0x20)) return r;
-    return nullptr;
-}
 static void log_pot(void* alc,const char* tag){
     auto* v=(std::vector<void*>*)((char*)alc+O_BUCKETS+6*sizeof(std::vector<void*>));
     char buf[768]; int n=sprintf_s(buf,"%s: m_qualityCoefBase %.3f, pot records %zu:",tag,F<float>(alc,O_QCOEF),v->size());
@@ -219,49 +216,40 @@ static int ingredient_verb(void* alc,const GUID16& g){
 }
 
 // ---------------- plan ----------------
-struct Op { enum K { DoVerb, TakeIngredient, EnsureHoldPot, SetPotOnFire, TakePotOffFire, SandTurn } k; int verb; GUID16 g; bool strong; int strongAfter; };
-struct IngPlan { GUID16 g; int qty; bool milled, mustNotMill; int w, s; };
-
-static bool build_plan(Recipe* r,std::vector<Op>& plan){
-    std::vector<IngPlan> ing;
-    for(auto& i:r->ing) ing.push_back({i.first,i.second,false,false,-1,-1});
-    auto find=[&](const GUID16& g)->IngPlan*{ for(auto& e:ing) if(e.g==g) return &e; return nullptr; };
+// Recipe conditions -> what each ingredient needs; brew_logic.h works out the sequence.
+static bool brew_needs(Recipe* r,std::vector<brew::Ing>& out){
+    out.assign(r->ing.size(),brew::Ing());
+    for(size_t i=0;i<r->ing.size();i++) out[i].qty=r->ing[i].second;
     for(auto& c:r->conds){
-        IngPlan* e=find(c.g); if(!e){ logf("condition names unknown ingredient"); return false; }
-        if(c.kind=='M'){ if(c.n==1) e->milled=true; else e->mustNotMill=true; }
-        else if(c.kind=='W') e->w=std::max(e->w,c.n);
-        else if(c.kind=='S') e->s=std::max(e->s,c.n);
+        size_t i=0; while(i<r->ing.size() && !(r->ing[i].first==c.g)) i++;
+        if(i==r->ing.size()){ logf("condition names unknown ingredient"); return false; }
+        if(c.kind=='M'){ if(c.n==1) out[i].milled=true; }
+        else if(c.kind=='W') out[i].w=std::max(out[i].w,c.n);
+        else if(c.kind=='S') out[i].s=std::max(out[i].s,c.n);
     }
-    std::stable_sort(ing.begin(),ing.end(),[](const IngPlan&a,const IngPlan&b){ return a.w!=b.w? a.w>b.w : a.s>b.s; });
-    { int nw=0,ns=0; for(size_t i=ing.size();i-->0;){
-        if(ing[i].w>=0){ if(ing[i].w<nw) return false; nw=ing[i].w; }
-        if(ing[i].s>=0){ if(ing[i].s<ns) return false; ns=ing[i].s; } } }
-    std::vector<int> effW(ing.size()), effS(ing.size());
-    { int w=0,s=0; for(size_t i=ing.size();i-->0;){ if(ing[i].w>=0) w=ing[i].w; if(ing[i].s>=0) s=ing[i].s; effW[i]=w; effS[i]=s; } }
-
-    plan.clear();
-    plan.push_back({Op::DoVerb,PourSpiritus+r->base});
-    for(size_t i=0;i<ing.size();i++){
-        auto& e=ing[i];
-        for(int u=0;u<e.qty;u++){
-            plan.push_back({Op::TakeIngredient,VNone,e.g});
-            plan.push_back({Op::DoVerb, e.milled? UseMortar:UsePot});
-        }
-        if(e.milled){ plan.push_back({Op::DoVerb,UseMortar}); plan.push_back({Op::DoVerb,UsePot}); }
-        int wT=effW[i]-(i+1<ing.size()?effW[i+1]:0), sT=effS[i]-(i+1<ing.size()?effS[i+1]:0);
-        if(wT>0||sT>0){
-            plan.push_back({Op::SetPotOnFire});
-            KC_DLOG("stage %zu: weak %d turn(s), strong %d turn(s)",i,wT,sT);
-            for(int t=0;t<wT;t++) plan.push_back({Op::SandTurn,VNone,{},false,0});
-            for(int t=0;t<sT;t++) plan.push_back({Op::SandTurn,VNone,{},true,sT-1-t});
-            plan.push_back({Op::TakePotOffFire});
-        }
-    }
-    if(r->distill && r->resultMilled) return false;
-    if(r->resultMilled) plan.push_back({Op::DoVerb,UseMortar});
-    else { plan.push_back({Op::EnsureHoldPot}); plan.push_back({Op::DoVerb, r->distill? Distill:UsePot}); }
     return true;
 }
+// The table as the scheduler sees it.
+struct GameTable : brew::Table {
+    void* alc=nullptr; Recipe* r=nullptr;
+    bool can(int v) override { return pCanPerformVerb(alc,v); }
+    void perform(int v) override {
+        KC_DLOG("verb %d (holding %d, heat %.2f, pot %s)",v,pGetState(alc),F<float>(alc,O_FIRE),F<uint8_t>(alc,O_POTONFIRE)?"on the fire":"up");
+        pPerformVerb(alc,v);
+    }
+    int  state() override { return pGetState(alc); }
+    bool busy() override { return pIsSlotOccupied((char*)alc+O_DIRECTOR,SLOT_VERB); }
+    bool onFire() override { return F<uint8_t>(alc,O_POTONFIRE)!=0; }
+    bool moving() override { return F<uint8_t>(alc,O_POTMOVING)!=0; }
+    float heat() override { return F<float>(alc,O_FIRE); }
+    int  takeVerb(int i) override { return ingredient_verb(alc,r->ing[i].first); }
+    void pot(std::vector<brew::PotRec>& out) override {
+        out.clear();
+        auto* v=(std::vector<void*>*)((char*)alc+O_BUCKETS+6*sizeof(std::vector<void*>));
+        for(void* p:*v) if(p) out.push_back({p,F<float>(p,0x14),F<float>(p,0x18),F<uint8_t>(p,0x20)!=0});
+    }
+    void log(const char* s) override { logf("%s",s); }
+};
 
 // ---------------- input ----------------
 static void tap(WORD scan){
@@ -276,13 +264,13 @@ static const WORD SC_R=0x13;
 enum Phase { Idle, Closing, Arming, Cooking };
 static Phase    g_phase=Idle;
 static uint32_t g_recipeId=0;
-static std::vector<Op> g_plan; static size_t g_cur=0; static int g_sub=0;
+static brew::Brewer g_brewer; static brew::Timing g_timing;            // g_timing: measured action lengths, kept for the session
 static uint64_t g_t=0, g_stall=0;
 static kc::Hotkey g_key;
 static int      g_insane=0; static bool g_dead=false;
 static const uint64_t STALL_ABORT_MS=12000;
 
-static void to_idle(const char* why){ if(why) logf("stop: %s (recipe %u, op %zu/%zu)",why,g_recipeId,g_cur,g_plan.size()); g_phase=Idle; g_plan.clear(); g_cur=0; g_sub=0; g_recipeId=0; }
+static void to_idle(const char* why){ if(why) logf("stop: %s (recipe %u, %s)",why,g_recipeId,g_phase==Cooking? g_brewer.phaseName():"starting"); g_phase=Idle; g_recipeId=0; }
 
 static void tick(void* alc){
     uint64_t now=GetTickCount64();
@@ -300,7 +288,6 @@ static void tick(void* alc){
     bool verbBusy=pIsSlotOccupied((char*)alc+O_DIRECTOR,SLOT_VERB);
 
     if(pressed && g_phase!=Idle){
-        if(F<int>(alc,O_PENDING)==UseBellows) F<int>(alc,O_PENDING)=VNone;
         to_idle("user stop"); return;
     }
     switch(g_phase){
@@ -335,76 +322,29 @@ static void tick(void* alc){
         }
         pClearSlots(alc);
         for(uint64_t w:stock) pApplyIngredient(alc,w);
-        if(!build_plan(r,g_plan)){ to_idle("recipe not plannable"); break; }
-        logf("plan %zu ops",g_plan.size());
-        g_phase=Cooking; g_cur=0; g_sub=0; g_stall=now;
+        std::vector<brew::Ing> needs;
+        if(!brew_needs(r,needs) || !g_brewer.plan(needs,r->base,r->distill,r->resultMilled,&g_timing)){ to_idle("recipe not plannable"); break; }
+        g_phase=Cooking; g_stall=now;
         break;
     }
     case Cooking: {
-        if(g_cur>=g_plan.size()){ logf("brew finished (recipe %u)",g_recipeId); to_idle(nullptr); break; }
-        Op& op=g_plan[g_cur];
-        bool sand=op.k==Op::SandTurn && g_sub>=1;
-        if(verbBusy && !sand){ g_stall=now; break; }
-        if(mode!=MODE_BREWING && !sand){ if(now-g_stall>STALL_ABORT_MS) to_idle("brewing interrupted"); break; }
-        bool adv=false, prog=false;
-        switch(op.k){
-        case Op::DoVerb:
-            if(pCanPerformVerb(alc,op.verb)){ pPerformVerb(alc,op.verb); adv=true; }
-            break;
-        case Op::TakeIngredient: {
-            int v=ingredient_verb(alc,op.g);
-            if(v!=VNone && pCanPerformVerb(alc,v)){ pPerformVerb(alc,v); adv=true; }
-            break; }
-        case Op::EnsureHoldPot: {
-            if(g_sub==0){ log_pot(alc,"before finish"); g_sub=1; }
-            int st=pGetState(alc);
-            if(st==STATE_HOLDPOT) adv=true;
-            else if(st==STATE_IDLE && pCanPerformVerb(alc,TakePot)){ pPerformVerb(alc,TakePot); adv=true; }
-            break; }
-        case Op::SetPotOnFire: case Op::TakePotOffFire: {
-            bool want=op.k==Op::SetPotOnFire;
-            if(F<uint8_t>(alc,O_POTMOVING)) { prog=true; break; }
-            if((bool)F<uint8_t>(alc,O_POTONFIRE)==want){ if(!want) log_pot(alc,"stage done"); adv=true; break; }
-            if(pCanPerformVerb(alc,MovePotBack)){ pPerformVerb(alc,MovePotBack); prog=true; }
-            break; }
-        case Op::SandTurn: {
-            float s=F<float>(alc,O_SAND);
-            if(g_sub==0){                                   // wait for the boil ("when you hear it bubbling"), then flip
-                int boil=F<uint8_t>(alc,O_BOILSTATE);       // 0 heating, 1 weak boil, 2 strong boil
-                int want=op.strong?2:1;
-                if(!F<uint8_t>(alc,O_POTONFIRE) && !F<uint8_t>(alc,O_POTMOVING)){ to_idle("pot left the fire"); return; }
-                if(op.strong && boil<2){ F<int>(alc,O_PENDING)=UseBellows; prog=true; break; }   // work the bellows up to a strong boil
-                if(boil!=want){ prog=true; break; }        // still heating
-                if(s<=0.0001f && pCanPerformVerb(alc,TurnSandglass)){ pPerformVerb(alc,TurnSandglass); g_sub=1; g_t=now; KC_DLOG("sandglass turn (%s) at boil %d",op.strong?"strong":"weak",boil); }
-                else prog=true;
-                break;
-            }
-            if(g_sub==1){                                   // wait for the sand to start running
-                if(s>0.05f){ g_sub=2; prog=true; }
-                else if(now-g_t>8000){ to_idle("sandglass did not turn"); return; }
-                else prog=true;
-                break;
-            }
-            // g_sub==2: sand running; the pot must stay on the fire
-            if(!F<uint8_t>(alc,O_POTONFIRE) && !F<uint8_t>(alc,O_POTMOVING)){ to_idle("pot left the fire"); return; }
-            if(op.strong){                                  // keep the heat up with the bellows (Autobrew's rule)
-                float remaining=s*10.0f + 10.0f*op.strongAfter;
-                float charge=(F<float>(alc,O_FIRE)-1.0f)*6.0f;
-                if(remaining>charge) F<int>(alc,O_PENDING)=UseBellows;
-                else if(F<int>(alc,O_PENDING)==UseBellows) F<int>(alc,O_PENDING)=VNone;
-            }
-            if(s<=0.0001f){                                 // sand ran out: turn complete
-                if(F<int>(alc,O_PENDING)==UseBellows && op.strongAfter==0) F<int>(alc,O_PENDING)=VNone;
-                adv=true;
-            } else prog=true;
-            break; }
+        if(!verbBusy && mode!=MODE_BREWING){ if(now-g_stall>STALL_ABORT_MS) to_idle("brewing interrupted"); break; }
+        g_stall=now;
+        GameTable t; t.alc=alc; t.r=find_recipe(g_recipeId);
+        if(!t.r){ to_idle("lost recipe"); break; }
+        g_step="brewing";
+        brew::Brewer::Result res=g_brewer.tick(t,now);
+        if(res==brew::Brewer::Running) break;
+        char rep[768]; g_brewer.report(rep,sizeof rep);
+        logf("boiled: %s",rep);                                      // seconds reached / seconds the recipe asks for
+        if(res==brew::Brewer::Failed){
+            logf("stalled: state %d mode %d pot on fire %d heat %.2f",pGetState(alc),mode,(int)F<uint8_t>(alc,O_POTONFIRE),F<float>(alc,O_FIRE));
+            to_idle(g_brewer.error); break;
         }
-        if(adv){ g_cur++; g_sub=0; g_stall=now; }
-        else if(prog) g_stall=now;
-        else if(now-g_stall>STALL_ABORT_MS){
-            logf("stalled: op %zu kind %d verb %d state %d mode %d busy %d potFire %d",g_cur,(int)op.k,op.verb,pGetState(alc),mode,(int)verbBusy,(int)F<uint8_t>(alc,O_POTONFIRE));
-            to_idle("stalled");
-        }
+        log_pot(alc,"at the finish");
+        KC_DLOG("action lengths: take %.2f mortar %.2f grind %.2f plate %.2f pot %.2f take plate %.2f move pot %.2f bellows %.2f | delays: pot %.2f lift %.2f bellows %.2f",
+            g_timing.dur[0],g_timing.dur[1],g_timing.dur[2],g_timing.dur[3],g_timing.dur[4],g_timing.dur[5],g_timing.dur[6],g_timing.dur[7],g_timing.latPot,g_timing.latLift,g_timing.latBellows);
+        logf("brew finished (recipe %u)",g_recipeId); to_idle(nullptr);
         break;
     }
     }
@@ -447,7 +387,7 @@ static DWORD WINAPI Init(LPVOID){
     g_key.vk=kc::ini_key("Brew",VK_F8);
     HMODULE h=kc::wait_game(); if(!h){ logf("abort: WHGame.dll not loaded"); return 0; }
     kc::Resolver R; R.im.load(h); B=R.im.base;
-    logf("start v1.0.2 (game ts 0x%08X)",R.im.timestamp);
+    logf("start v1.1.0 (game ts 0x%08X)",R.im.timestamp);
     Found f{};
     if(!resolve(R,f)){ logf("disabled: this game version is not supported yet - nothing was changed"); return 0; }
     pPerformVerb=(PerformVerb_t)f.perform; pCanPerformVerb=(CanPerformVerb_t)f.can;
@@ -463,5 +403,6 @@ static DWORD WINAPI Init(LPVOID){
     char kn[16]; logf("ready (%s on a recipe page)",kc::key_name(g_key.vk,kn,sizeof kn));
     return 0;
 }
-KC_PLUGIN("Theatrical Autobrew", KC_AUTHOR, 102)
+KC_PLUGIN("Theatrical Autobrew", KC_AUTHOR, 110)
 BOOL WINAPI DllMain(HINSTANCE h,DWORD r,LPVOID){ if(r==DLL_PROCESS_ATTACH){ DisableThreadLibraryCalls(h); g_self=h; KC_START(Init); } return TRUE; }
+
