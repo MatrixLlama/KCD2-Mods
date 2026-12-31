@@ -28,4 +28,3 @@ for %%m in (autolockpick autodice autopickpocket autofollow automarksman) do (
   call theatrical\%%m\build.bat || exit /b 1
 )
 echo Build OK.
-
