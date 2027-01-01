@@ -74,13 +74,16 @@ MODS = [
              '; 1 = start by itself whenever you begin picking a lock (never right after a pick breaks)\nAutoStart=0\n'
              '; let go and try again at most this many times per lock before handing it back to you\nMaxTries=6\n' + DEBUG),
     dict(th('autodice'), folder='theatrical_autodice', title='Theatrical AutoDice', zip='TheatricalAutoDice', dll='kcd2_autodice.dll',
-         data=[], ver='1.0.0', key='Play',
-         desc="Henry plays his own turns at dice with the game's own actions: he picks the dice worth keeping and decides when to pass. F3 starts and stops.",
+         data=[], ver='1.2.0', key='Play',
+         desc="Henry plays his own turns at dice with the game's own actions: he picks the dice worth keeping and decides when to pass (F3). He can also pick the strongest six of your dice before a game (F6).",
          ini='[Keys]\n'
-             '; start/stop key: F1-F12, a letter or digit, or a symbol key such as ]\nPlay=F3\n\n'
+             '; start/stop key: F1-F12, a letter or digit, or a symbol key such as ]\nPlay=F3\n'
+             '; picks the strongest six of Henry\'s dice while the game\'s dice window is open; anywhere else it just names them\nBest=F6\n\n'
              '[Options]\n'
              '; how fast Henry plays, in percent (50 = slower and more deliberate, 200 = brisk)\nSpeedPercent=100\n'
-             '; how boldly he plays, in percent (above 100 he presses on more, below 100 he banks sooner)\nRiskPercent=100\n' + DEBUG),
+             '; how boldly he plays, in percent (above 100 he presses on more, below 100 he banks sooner)\nRiskPercent=100\n'
+             '; 0 = the Best key only names the dice and never picks them\nPickBest=1\n'
+             '; 1 = pick them without the key every time the dice window opens\nPickAlways=0\n' + DEBUG),
     dict(th('autopickpocket'), folder='theatrical_autopickpocket', title='Theatrical AutoPickpocket', zip='TheatricalAutoPickpocket',
          dll='kcd2_autopickpocket.dll', data=[], ver='1.0.0', key='Toggle',
          desc="Henry pickpockets with the game's own inputs: lets go of the charge at a safe moment and plays the item grid, keeping every risk. [ toggles.",
@@ -242,3 +245,4 @@ if __name__ == '__main__':
     if errs:
         print('AUDIT FAILED:'); [print('  ' + e) for e in errs]; sys.exit(1)
     print('audit OK: every archive complete, versions match, no hotkey conflicts, no game assets or build leftovers')
+
