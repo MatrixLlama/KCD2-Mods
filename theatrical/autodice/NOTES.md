@@ -62,3 +62,34 @@ The log marks held dice `*` and locked dice `#`.
 2. PlayerTurn is entered after the dice have landed: **confirmed** (state 0x3F71A00 rolling, then 0x3F711E0).
 3. `dice_pass` banks the held selection with the turn points: **confirmed** (turn 100 + held 200 -> total +300).
 4. Player 0 is Henry: **confirmed**.
+
+## Best dice (F6; not seen in a running game yet)
+Framework global -> CCryAction::GetClientActor (vtbl[64], as AutoMarksman) -> C_Player; soul `+0x668`, its inventory soul
+`+0x198`, vtbl[0] = inventory, items vector `+0x08` (as Autobrew). C_Item: class `+0x48`, amount `+0x50`. A die is an item
+whose class has the S_DieItemClass vtable (libKCD2): internal name `+0x18`, side weights `+0xC8` (6 floats), side values
+`+0xE0` (first = 6: devil's head). Message: `Game.SendInfoText` through CScriptSystem::ExecuteBuffer, as AutoFollow.
+The offsets were checked in the game's code (timestamp 0x6A39042B): 0x2E7AF58 copies `+0xC8`/`+0xE0` of the item class into
+the die model; the soul getter is `vtbl[132]` = `(soul+0x198)->vtbl[0]`; 0xC3C058 copies the items from inventory `+0x08`.
+
+## Picking them in the dice window (1.2.0; addresses for timestamp 0x6A39042B)
+| what | where |
+|---|---|
+| C_Dice opens the window (input state 2 -> 3) | 0x2E82BC0: makes a C_OpenInventoryDiceAction (`C_Dice+0x5A8`) with filter `die.*.*` (+ badges) |
+| the action opens it | its vtbl[27] 0x2E785E0: modules 0x93A288 `+0x1C8` = I_UIItemSelection, vtbl[1](parameters), kind 5, listener = action `+0xE8` |
+| window | C_UIItemSelection: interface at `+0x58`; from there `+0x10` kind, `+0x58` C_UIItemSelectionInventory (the list) |
+| list | `+0x5E8` C_ItemIndexer of the picked items (vector `+0x660`), `+0x688` listener (null when closed), `+0x690`/`+0x6D0` pick / put back callbacks |
+| a click on a die | 0x2B7FF6C -> 0x8E7D90(list, vector<C_Item*>*, pick, amount, tell window) |
+| pick callback for dice | 0x2E741C0: one item = one die; with six dice chosen the first one is put back |
+| listener -> dice game | 0x2E80314 -> add 0x2E73C0C / remove 0x2E84174: item ids in the player's set `C_Dice+0x4B0+16*player`, `+0x60` |
+| window confirmed | 0x2E80358 -> 0x2E8228C: state 4, then 0x2E83238 fills the empty places with ordinary dice and sets the weights |
+
+The mod calls 0x8E7D90, like a click, so window and dice game stay in step; it never closes or confirms the window. It acts only if
+the window's kind is 5 and its listener belongs to a C_OpenInventoryDiceAction. Everything is checked before the first change.
+Offline test: the DLL image mapped in memory, the game's own functions for picking, putting back, the limit of six and the
+dice game's set, called by the mod's code; only memory allocation, the item registry and the change log were replaced.
+Not covered there: the drawing of the window (Flash).
+
+Engine: 1.0.0 gave every die left the average weights, also for the throws after hot dice. With good dice left and bad
+dice set aside it threw again far too often (2 weighted + 4 ordinary: 24% fewer points a turn than possible, 4 Grozav's
++ 2 weighted: 41%). 1.1.0 solves the turn exactly over (set of dice left, turn score). Devil's head alone: 0 points
+(player sources agree); if the game asks Henry to choose and only a head could score, the mod tries it once and learns.
