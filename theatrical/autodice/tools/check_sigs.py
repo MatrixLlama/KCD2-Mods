@@ -54,4 +54,18 @@ for w, n in [('layout: C_Dice model', 'SIG_GETMODEL'), ('layout: current player'
              ('layout: points this turn', 'SIG_TURNPTS'), ('layout: banked total', 'SIG_TOTAL'), ('layout: players', 'SIG_PLAYERS'),
              ('layout: target score', 'SIG_TARGET'), ('layout: die weights', 'SIG_WEIGHTS')]:
     find(w, n)
+# only for "best dice" (F6)
+find('game framework', 'SIG_FRAMEWORK_REF'); slot('CCryAction::GetClientActor', vtable('CCryAction', '.?AVCCryAction@@', 0), 64, 'SIG_GETCLIENTACTOR')
+vtable('C_Player', '.?AVC_Player@entitymodule@wh@@', 0); vtable('S_DieItemClass', '.?AUS_DieItemClass@entitymodule@wh@@', 0)
+ss = vtable('CScriptSystem', '.?AVCScriptSystem@@', 0); slot('CScriptSystem::Update', ss, 1, 'SIG_SS_UPDATE'); slot('CScriptSystem::ExecuteBuffer', ss, 6, 'SIG_SS_EXEC')
+find('layout: die item class', 'SIG_DIECLASS')
+# only for picking them in the game's dice window
+find('dice window: pick', 'SIG_WIN_PICK'); ui = find('dice window: where it is', 'SIG_WIN_GETUI')
+if ui: print(f"  {'dice window: modules':34} {ui + 5 + i32(ui + 1):#x}")
+slot('dice window: open', vtable('C_UIItemSelection', '.?AVC_UIItemSelection@guimodule@wh@@', 0x58), 1, 'SIG_WIN_OPEN')
+vtable('C_UIItemSelectionInventory', '.?AVC_UIItemSelectionInventory@guimodule@wh@@', 0)
+vtable('C_OpenInventoryDiceAction', '.?AVC_OpenInventoryDiceAction@playermodule@wh@@', 0)
+for w, n in [('dice window: six dice at most', 'SIG_WIN_SIX'), ('layout: dice window list', 'SIG_WIN_LIST'), ('layout: dice window listener', 'SIG_WIN_LISTOPEN'),
+             ('layout: dice action listener', 'SIG_WIN_LISTENER'), ('layout: picked items', 'SIG_WIN_CHOSEN')]:
+    find(w, n)
 print('OK' if not fails else f'{fails} FAILURES'); sys.exit(1 if fails else 0)
