@@ -8,6 +8,7 @@
 // Builds anywhere:  g++ -O2 -std=c++17 -Isrc tools/dicesim.cpp -o dicesim   (or cl /O2 /EHsc /std:c++17)
 #include "dice_engine.h"
 #include "dice_turn.h"
+#include "dice_pick.h"
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
@@ -141,6 +142,53 @@ static void turn_tests() {
     }
 }
 
+static Die weighted(std::array<float, 6> w, bool joker = false) { Die d; for (int i = 0; i < 6; i++) d.w[i] = w[i]; d.jokerFace0 = joker; return d; }
+static int roll(const Die& d);
+static std::mt19937_64 rng;
+
+// The exact solution against dice actually thrown, and the choice of six dice against trying every set.
+static void pick_tests() {
+    const Die plain = Die(), ones = weighted({10, 1, 1, 1, 1, 1}), twos = weighted({1, 10, 1, 1, 1, 1}), odd = weighted({4, 1, 4, 1, 4, 1}),
+              threes = weighted({2, 1, 4, 1, 2, 1}), pie = weighted({6, 1, 3, 3, 0, 0}), devil = weighted({1, 1, 1, 1, 1, 1}, true);
+    rng.seed(11);
+    for (auto& set : std::vector<std::vector<Die>>{{ones, ones, plain, plain, plain, plain}, {twos, twos, twos, twos, ones, ones}, {devil, odd, plain, pie, ones, threes}}) {
+        std::vector<double> bank(41); for (int t = 0; t <= 40; t++) bank[t] = t * 50.0;
+        ExactTable ex; ex.build(set, bank); double sum = 0; const int N = 40000;
+        for (int g = 0; g < N; g++) {
+            std::vector<int> on = {0, 1, 2, 3, 4, 5}; int pts = 0;
+            for (;;) {
+                int n = (int)on.size(); std::vector<int> f(n); for (int i = 0; i < n; i++) f[i] = roll(set[on[i]]);
+                double bv = -1; int bp = 0; bool pass = false; std::vector<int> br;
+                for (int m = 1; m < (1 << n); m++) {
+                    int c[6] = {0}, j = 0; std::vector<int> r;
+                    for (int i = 0; i < n; i++) if (m >> i & 1) { if (f[i] == JOKER) j++; else c[f[i]]++; } else r.push_back(on[i]);
+                    int s = scorer().score(c, j); if (s <= 0) continue;
+                    double b = std::min(2000, pts + s), v = pts + s >= 2000 ? -1 : ex.throw_value(r, pts + s);
+                    if (std::max(b, v) > bv) { bv = std::max(b, v); bp = s; pass = b >= v; br = r; }
+                }
+                if (bv < 0) break;
+                pts += bp; if (pass) { sum += std::min(pts, 2000); break; }
+                on = br.empty() ? std::vector<int>{0, 1, 2, 3, 4, 5} : br;
+            }
+        }
+        double mean = sum / N; expect("exact turn value = simulated (within 3%)", fabs(mean / ex.start() - 1) < 0.03, 1);
+        printf("turn value: exact %.0f, simulated %.0f\n", ex.start(), mean);
+    }
+    std::vector<Kind> own = {{"plain", plain, 6}, {"ones", ones, 1}, {"odd", odd, 2}, {"pie", pie, 3}, {"threes", threes, 3}, {"devil", devil, 1}, {"plain too", plain, 2}};
+    Picker pk; Pick p = pk.best(own); double best = 0; int sets = 0; std::vector<int> n(own.size(), 0);
+    std::function<void(size_t, int)> all = [&](size_t i, int left) {
+        if (i == own.size()) { if (!left) { std::vector<Die> six; for (size_t k = 0; k < own.size(); k++) six.insert(six.end(), n[k], own[k].die); best = std::max(best, set_value(six)); sets++; } return; }
+        for (n[i] = 0; n[i] <= std::min(left, own[i].count); n[i]++) all(i + 1, left - n[i]);
+        n[i] = 0;
+    };
+    all(0, 6);
+    int six = 0; bool have = true; for (size_t i = 0; i < own.size(); i++) { six += p.n[i]; have &= p.n[i] <= own[i].count; }
+    expect("best dice: six of them", six, 6); expect("best dice: only what he has", have, 1);
+    expect("best dice: as good as trying every set", fabs(p.value - best) < 1e-6, 1);
+    printf("best dice: %.0f points a turn after %d sets (all %d sets: %.0f)\n", p.value, p.tried, sets, best);
+    p = pk.best({{"ones", ones, 3}}); expect("fewer than six dice: no answer", (int)p.value, 0);
+}
+
 static void tests() {
     expect("1", sc({1}), 100);
     expect("5", sc({5}), 50);
@@ -158,7 +206,8 @@ static void tests() {
     expect("1-5 + 1", sc({1, 2, 3, 4, 5, 1}), 600);
     expect("1-5 + 2 (2 unused)", sc({1, 2, 3, 4, 5, 2}), NEG);
     expect("3 3 3 + 1", sc({3, 3, 3, 1}), 400);
-    expect("joker alone", sc({0}), 100);
+    expect("joker alone", sc({0}), NEG);
+    expect("joker 1 (joker unused)", sc({0, 1}), NEG);
     expect("joker 2 2", sc({0, 2, 2}), 200);
     expect("joker 2 3 4 5", sc({0, 2, 3, 4, 5}), 750);
     expect("joker 1 1 1", sc({0, 1, 1, 1}), 2000);
@@ -166,7 +215,7 @@ static void tests() {
 
     // table sanity: one die -> keeps only for 1, 5 and joker
     int n1 = 0; for (auto& o : tables().out[1]) n1 += !o.keeps.empty();
-    expect("scoring single-die outcomes", n1, 3);
+    expect("scoring single-die outcomes", n1, 2);
 
     // a bust is a bust
     Context cx; cx.target = 4000;
@@ -186,11 +235,11 @@ static void tests() {
     expect("1 5 2 3 3 6: keep the 1", s[d.hold[0]].face, 0);
     expect("1 5 2 3 3 6: throw again", d.pass, 0);
     turn_tests();
+    pick_tests();
     printf("%s (%d failures)\n", fails ? "TESTS FAILED" : "all tests passed", fails);
 }
 
 // ---------------- simulated games ----------------
-static std::mt19937_64 rng;
 static int roll(const Die& d) {
     double s = 0; for (float w : d.w) s += w;
     double r = std::uniform_real_distribution<double>(0, s)(rng);
