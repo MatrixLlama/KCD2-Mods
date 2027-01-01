@@ -8,14 +8,16 @@
 //   single 1 = 100, single 5 = 50
 //   1-2-3-4-5 = 500, 2-3-4-5-6 = 750, 1-2-3-4-5-6 = 1500
 //   three of a kind: 1s = 1000, otherwise face x 100; every die beyond three doubles it
-//   a joker face (devil's head die: side value 6 replaces the 1) stands in for any face
+//   a joker face (devil's head die: side value 6 replaces the 1) completes a combination as any face, but
+//   scores nothing on its own (joker_alone() turns that off if a game ever shows otherwise)
 // Every die that is set aside must be part of a scoring combination. A throw with no scoring die busts
 // the turn. Setting all six dice aside ("hot dice") gives the player all six to throw again.
 // Faces are 0-based like the game (0 = one pip ... 5 = six pips); JOKER = 6.
 //
 // Decisions: for the dice on the table the engine picks which to set aside and whether to throw again
 // or pass (bank). It maximises the expected value of the turn with a dynamic programme over
-// (dice left to throw, turn score) using the real side weights of the player's dice, with banking worth
+// (which dice are left to throw, turn score): an exact solution with the real side weights of every die
+// (ExactTable), so it knows that after hot dice all six come back, good and bad ones. Banking is worth
 // min(turn, points still needed to win) and, when the opponent is close to winning, worth less (they may
 // win on their next turn) - so it presses on when it has to.
 #pragma once
@@ -33,10 +35,12 @@ constexpr int FACES = 6, JOKER = 6, CATS = 7;   // categories: 6 faces + joker
 constexpr int NEG = -1000000;
 
 // ---------------- scoring ----------------
+inline bool& joker_alone() { static bool b = false; return b; }   // does a lone joker score 100 like a 1?
 inline int kind_base(int f) { return f == 0 ? 1000 : (f + 1) * 100; }
 
 // Best score that uses ALL the given dice (counts per face + jokers), or NEG if some die cannot score.
 struct Scorer {
+    bool alone = false;
     std::map<uint32_t, int> memo;
     static uint32_t key(const int c[6], int j) {
         uint32_t k = 0; for (int f = 0; f < 6; f++) k = k * 8 + (uint32_t)c[f]; return k * 8 + (uint32_t)j;
@@ -69,16 +73,16 @@ struct Scorer {
                     if (v > NEG) r = std::max(r, v + (kind_base(f) << (m - 3)));
                 }
         }
-        // singles: 1 = 100, 5 = 50, a joker as a 1
+        // singles: 1 = 100, 5 = 50
         if (c[0]) { c[0]--; int v = best(c, j); c[0]++; if (v > NEG) r = std::max(r, v + 100); }
         if (c[4]) { c[4]--; int v = best(c, j); c[4]++; if (v > NEG) r = std::max(r, v + 50); }
-        if (j)    { int v = best(c, j - 1); if (v > NEG) r = std::max(r, v + 100); }
+        if (j && alone) { int v = best(c, j - 1); if (v > NEG) r = std::max(r, v + 100); }
         memo[k] = r;
         return r;
     }
     int score(const int c[6], int j) { int t[6]; memcpy(t, c, sizeof t); return best(t, j); }
 };
-inline Scorer& scorer() { static Scorer s; return s; }
+inline Scorer& scorer() { static Scorer s[2]; Scorer& r = s[joker_alone()]; r.alone = joker_alone(); return r; }
 
 // ---------------- dice ----------------
 struct Die {
@@ -146,7 +150,36 @@ struct Tables {
         s[cat] = 0;
     }
 };
-inline const Tables& tables() { static Tables t; return t; }
+inline const Tables& tables() {
+    if (joker_alone()) { static Tables t1; return t1; }
+    static Tables t0; return t0;
+}
+
+// Every scoring keep of k ordered dice (base-7 index of their categories): which dice (bit mask) and points / 50.
+struct KeepTable {
+    struct K { uint8_t mask; uint8_t pts; };                // most: 6 ones = 8000 = 160
+    std::vector<uint32_t> at[7]; std::vector<K> k;
+    KeepTable() {
+        int N = 1;
+        for (int n = 1; n <= 6; n++) {
+            N *= 7; at[n].resize(N + 1);
+            for (int x = 0; x < N; x++) {
+                at[n][x] = (uint32_t)k.size();
+                int f[6], y = x; for (int i = 0; i < n; i++) { f[i] = y % 7; y /= 7; }
+                for (int m = 1; m < (1 << n); m++) {
+                    int c[6] = {0}, j = 0; for (int i = 0; i < n; i++) if (m >> i & 1) { if (f[i] == JOKER) j++; else c[f[i]]++; }
+                    int sc = scorer().score(c, j); if (sc > 0) k.push_back({(uint8_t)m, (uint8_t)(sc / 50)});
+                }
+            }
+            at[n][N] = (uint32_t)k.size();
+        }
+    }
+};
+inline const KeepTable& keep_table() {
+    if (joker_alone()) { static KeepTable t1; return t1; }
+    static KeepTable t0; return t0;
+}
+inline void warm_up() { (void)tables(); (void)keep_table(); }   // build the shared tables once, before any worker thread runs
 
 // ---------------- game context and value of a turn ----------------
 struct Context {
@@ -162,65 +195,102 @@ inline double bank_value(const Context& cx, int t) {
     return v / cx.risk;
 }
 
-// V[k][t/50]: expected value of throwing k dice with turn score t, playing on optimally afterwards.
-struct ValueTable {
-    Dist d6, dk;      // distribution for six dice (hot dice) and for the remaining dice
-    int maxT = 0;     // grid: 0..maxT in steps of 50
-    std::vector<double> V[7];
-    std::vector<double> P[7];   // outcome probabilities per k (k == 6 uses d6)
-    void build(const Context& cx, const Dist& rem, const Dist& all) {
-        dk = rem; d6 = all;
-        for (int k = 1; k <= 6; k++) {
-            const Dist& d = (k == 6) ? d6 : dk;
-            P[k].clear();
-            for (auto& o : tables().out[k]) {
-                double p = o.coef; for (int c = 0; c < CATS; c++) for (int r = 0; r < o.cnt[c]; r++) p *= d[c];
-                P[k].push_back(p);
+// Exact value of a turn with the given dice (up to six, each with its own weights).
+// V[S][t]: expected value of throwing the set of dice S with turn score 50 t, playing on optimally afterwards.
+// Dice with equal weights are interchangeable, so only one of each group of equivalent sets is worked out.
+struct ExactTable {
+    int k = 0, n = 0;                       // dice; turn scores 0..n (n = enough, the turn ends there)
+    std::vector<int> order;                 // sorted position -> index in the vector given to build()
+    std::vector<int> pos;                   // index given to build() -> sorted position
+    std::vector<double> V[64], bank;
+    int canon[64] = {0};
+    static bool same(const Die& a, const Die& b) {
+        for (int c = 0; c < CATS; c++) if (fabs(a.p(c) - b.p(c)) > 1e-6) return false;
+        return true;
+    }
+    // bank_[t] = what passing with 50 t points is worth; a bust is worth 0.
+    void build(const std::vector<Die>& dice, const std::vector<double>& bank_) {
+        k = (int)dice.size(); n = (int)bank_.size() - 1; bank = bank_;
+        std::vector<int> type(k, -1); int types = 0;
+        for (int i = 0; i < k; i++) if (type[i] < 0) { type[i] = types; for (int j = i + 1; j < k; j++) if (type[j] < 0 && same(dice[i], dice[j])) type[j] = types; types++; }
+        order.clear(); pos.assign(k, 0);
+        for (int t = 0; t < types; t++) for (int i = 0; i < k; i++) if (type[i] == t) { pos[i] = (int)order.size(); order.push_back(i); }
+        std::vector<int> ty(k); std::vector<std::array<double, CATS>> pr(k);
+        for (int i = 0; i < k; i++) { ty[i] = type[order[i]]; for (int c = 0; c < CATS; c++) pr[i][c] = dice[order[i]].p(c); }
+        int full = (1 << k) - 1;
+        for (int S = 0; S <= full; S++) {                        // first members of each group stand for all of them
+            int cnt[6] = {0}; for (int i = 0; i < k; i++) if (S >> i & 1) cnt[ty[i]]++;
+            int r = 0; for (int i = 0; i < k; i++) if (cnt[ty[i]] > 0) { cnt[ty[i]]--; r |= 1 << i; }
+            canon[S] = r;
+        }
+        struct Out { double p; uint32_t a, b; }; struct Next { uint8_t set, pts; };
+        std::vector<Out> outs[64]; std::vector<Next> nx;
+        const KeepTable& kt = keep_table();
+        std::vector<int> sets;
+        for (int S = 1; S <= full; S++) {
+            if (canon[S] != S) continue;
+            sets.push_back(S); V[S].assign(n + 1, 0.0);
+            int id[6], m = 0; for (int i = 0; i < k; i++) if (S >> i & 1) id[m++] = i;
+            int f[6] = {0};
+            for (;;) {
+                // faces of identical dice in rising order only, weighted by the number of arrangements
+                double p = 1; bool ok = true; int run = 1, sameFace = 1;
+                for (int i = 0; i < m && ok; i++) {
+                    p *= pr[id[i]][f[i]]; if (p <= 0) { ok = false; break; }
+                    if (i && ty[id[i]] == ty[id[i - 1]]) {
+                        if (f[i] < f[i - 1]) { ok = false; break; }
+                        run++; sameFace = f[i] == f[i - 1] ? sameFace + 1 : 1; p *= (double)run / sameFace;
+                    } else run = sameFace = 1;
+                }
+                if (ok) {
+                    int x = 0; for (int i = m; i-- > 0;) x = x * 7 + f[i];
+                    Out o; o.p = p; o.a = (uint32_t)nx.size();
+                    for (uint32_t q = kt.at[m][x]; q < kt.at[m][x + 1]; q++) {
+                        int left = S; for (int i = 0; i < m; i++) if (kt.k[q].mask >> i & 1) left &= ~(1 << id[i]);
+                        uint8_t set = (uint8_t)canon[left ? left : full], pts = kt.k[q].pts; bool found = false;
+                        for (size_t z = o.a; z < nx.size(); z++) if (nx[z].set == set) { nx[z].pts = std::max(nx[z].pts, pts); found = true; break; }
+                        if (!found) nx.push_back({set, pts});
+                    }
+                    o.b = (uint32_t)nx.size(); if (o.b > o.a) outs[S].push_back(o);
+                }
+                int i = 0; while (i < m && ++f[i] == CATS) f[i++] = 0;
+                if (i == m) break;
             }
         }
-        maxT = cx.need() + 50;
-        int n = maxT / 50 + 1;
-        for (int k = 0; k <= 6; k++) V[k].assign(n, 0.0);
-        // t descending: transitions only increase t (every keep scores >= 50)
-        for (int ti = n - 1; ti >= 0; ti--) {
-            int t = ti * 50;
-            for (int k = 1; k <= 6; k++) V[k][ti] = roll_value(cx, k, t);
-        }
-    }
-    double cont(const Context& cx, int k, int t) const {   // value of the choice "bank or throw k more" at t
-        double b = bank_value(cx, t);
-        if (t >= cx.need()) return b;
-        int ti = std::min((int)V[k].size() - 1, t / 50);
-        return std::max(b, V[k][ti]);
-    }
-    double roll_value(const Context& cx, int k, int t) const {
-        if (t >= cx.need()) return bank_value(cx, t);
-        const auto& outs = tables().out[k];
-        double ev = 0;
-        for (size_t i = 0; i < outs.size(); i++) {
-            double p = P[k][i]; if (p <= 0) continue;
-            double best = 0;                         // bust: the turn is lost
-            for (auto& kp : outs[i].keeps) {
-                int t2 = t + kp.score, k2 = k - kp.n; if (!k2) k2 = 6;
-                double v = (t2 >= cx.need()) ? bank_value(cx, t2) : cont(cx, k2, t2);
-                if (v > best) best = v;
+        for (int S : sets) V[S][n] = bank[n];
+        for (int t = n - 1; t >= 0; t--) for (int S : sets) {      // every keep adds points, so higher scores come first
+            double ev = 0;
+            for (auto& o : outs[S]) {
+                double best = 0;
+                for (uint32_t q = o.a; q < o.b; q++) {
+                    int t2 = std::min(n, t + nx[q].pts);
+                    double v = std::max(bank[t2], V[nx[q].set][t2]); if (v > best) best = v;
+                }
+                ev += o.p * best;
             }
-            ev += p * best;
+            V[S][t] = ev;
         }
-        return ev;
     }
+    // Value of throwing the dice `idx` (indices given to build(); empty = all of them) with `points` collected.
+    double throw_value(const std::vector<int>& idx, int points) const {
+        int S = 0; for (int i : idx) S |= 1 << pos[i];
+        if (!S) S = (1 << k) - 1;
+        return V[canon[S]][std::min(n, points / 50)];
+    }
+    double start() const { return V[canon[(1 << k) - 1]][0]; }
 };
-// Tables are reused while the context and the dice stay the same (a turn, usually a whole game).
-inline const ValueTable& value_table(const Context& cx, const Dist& rem, const Dist& all) {
-    static std::map<std::vector<long long>, ValueTable> cache;
-    std::vector<long long> key = {cx.need(), llround(cx.oppThreat * 1e4), llround(cx.risk * 1e4)};
-    for (double v : rem) key.push_back(llround(v * 1e6));
-    for (double v : all) key.push_back(llround(v * 1e6));
+// Tables are reused while the context and the dice stay the same (a whole turn).
+inline const ExactTable& exact_table(const Context& cx, const std::vector<Die>& dice) {
+    static std::map<std::vector<long long>, ExactTable> cache;
+    std::vector<long long> key = {cx.need(), llround(cx.oppThreat * 1e4), llround(cx.risk * 1e4), (long long)joker_alone()};
+    for (auto& d : dice) for (int c = 0; c < CATS; c++) key.push_back(llround(d.p(c) * 1e6));
     auto it = cache.find(key);
     if (it != cache.end()) return it->second;
-    if (cache.size() > 256) cache.clear();
-    ValueTable vt; vt.build(cx, rem, all);
-    return cache.emplace(key, std::move(vt)).first->second;
+    if (cache.size() > 32) cache.clear();
+    std::vector<double> bank((cx.need() + 49) / 50 + 1);
+    for (size_t t = 0; t < bank.size(); t++) bank[t] = bank_value(cx, (int)t * 50);
+    ExactTable& e = cache[key]; e.build(dice, bank);
+    return e;
 }
 
 // Chance a player wins this turn from 0 needing `need` points with six standard-ish dice (dist d),
@@ -268,20 +338,19 @@ struct Decision {
 inline Decision decide(const Context& cx, const std::vector<Die>& table, const std::vector<Die>& aside, int turn) {
     Decision best; best.bust = true; best.value = -1;
     int n = (int)table.size(); if (!n) return best;
-    std::vector<const Die*> all; for (auto& d : table) all.push_back(&d); for (auto& d : aside) all.push_back(&d);
-    Dist dAll = avg_dist(all);
+    std::vector<Die> all = table; all.insert(all.end(), aside.begin(), aside.end());
+    if (all.size() > 6) return best;
+    const ExactTable& ex = exact_table(cx, all);
     for (int m = 1; m < (1 << n); m++) {
         int c[6] = {0}, j = 0, k = 0;
         for (int i = 0; i < n; i++) if (m >> i & 1) { k++; if (table[i].face == JOKER) j++; else c[table[i].face]++; }
         int sc = scorer().score(c, j);
         if (sc <= 0) continue;
-        int t2 = turn + sc, left = n - k;
+        int t2 = turn + sc;
         double vPass = bank_value(cx, t2), vThrow = -1;
         if (t2 < cx.need()) {
-            int rem = left ? left : 6;
-            std::vector<const Die*> r;
-            for (int i = 0; i < n; i++) if (!(m >> i & 1)) r.push_back(&table[i]);
-            vThrow = value_table(cx, left ? avg_dist(r) : dAll, dAll).roll_value(cx, rem, t2);
+            std::vector<int> r; for (int i = 0; i < n; i++) if (!(m >> i & 1)) r.push_back(i);
+            vThrow = ex.throw_value(r, t2);
         }
         double v = std::max(vPass, vThrow);
         // prefer the higher value; on (near) ties keep fewer dice aside, then more points
@@ -297,3 +366,4 @@ inline Decision decide(const Context& cx, const std::vector<Die>& table, const s
 }
 
 }  // namespace dice
+
