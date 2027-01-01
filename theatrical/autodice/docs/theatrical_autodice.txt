@@ -1,4 +1,4 @@
-THEATRICAL AUTODICE 1.0.0 - Kingdom Come: Deliverance II
+THEATRICAL AUTODICE 1.2.0 - Kingdom Come: Deliverance II
 by Flubbermunchkin
 
 Henry plays his own turns at the dice table while you watch. After every throw he looks the dice
@@ -11,6 +11,11 @@ How he decides: for each throw the mod weighs every way of setting dice aside ag
 dice he would throw next are likely to roll (it knows the side weights of Henry's own dice, so a
 lucky die is worth keeping in play), how far he is from the target score, and how close the
 opponent is to winning. Far ahead he plays it safe; when the opponent is about to win he presses on.
+
+Which dice to bring: press F6 and the mod looks through the dice Henry carries, reads their real side
+weights from the game and shows the six that bank the most points per turn together. If the game's
+window for choosing your dice is open, he also picks those six there, as if you had clicked them; you
+still confirm the window, and can change the choice first. Ordinary dice from the table fill any gap.
 
 REQUIREMENTS
   - Kingdom Come Script Extender (KCSE) by JerryYOJ
@@ -25,15 +30,20 @@ INSTALL
   Uninstall: delete that folder.
 
 HOW TO USE
-  1. Sit down to a game of dice as usual (choose your dice and badges, place the bet).
+  1. Sit down to a game of dice as usual. When the window for choosing your dice opens, press F6: after
+     a few seconds at most the best six are picked. Add a badge if you like, and confirm.
+     F6 anywhere else only names the best six (also written to kcd2_autodice.log).
   2. Press F3. From then on Henry plays each of his turns himself.
      Press F3 again at any time to stop and play by hand.
   3. Badges are left to you: use one by hand whenever you like; Henry carries on afterwards.
 
 SETTINGS  (Mods\theatrical_autodice\KCSE\Plugins\kcd2_autodice.ini)
   [Keys]    Play=F3            start/stop key (F1-F12, a letter or digit, or a symbol key such as ])
+            Best=F6            pick the best six dice (dice window open) or just name them (anywhere else)
   [Options] SpeedPercent=100   how fast Henry plays (50 = slow and deliberate, 200 = brisk)
             RiskPercent=100    above 100 he presses on more, below 100 he banks sooner
+            PickBest=1         0 = F6 only names the best six, it never picks them
+            PickAlways=0       1 = pick them without F6 every time the dice window opens
             DebugLog=0         1 = detailed log for bug reports
 
 COMPATIBILITY
@@ -45,6 +55,10 @@ COMPATIBILITY
 KNOWN ISSUES AND LIMITATIONS
   - The mod counts points by the standard rules; badges that change scoring are scored by the game
     itself (the log notes the difference), but Henry's plan does not take them into account.
+  - The best six are for play without badges, and only dice in Henry's own inventory count (not in a
+    chest or on the horse). Die names are shown in English.
+  - Picking the dice is new: it was tested against the game's own code, but not yet in a running game.
+    Look over the six before you confirm.
 
 GAME UPDATES
   The mod does not use fixed memory addresses. At startup it finds the game code it needs by
@@ -63,6 +77,14 @@ LICENSE
   GNU GPL v3 (LICENSE.txt).
 
 CHANGES
+  1.2.0  - F6 in the game's window for choosing dice picks the best six for you. PickAlways=1 does it without
+           the key, PickBest=0 turns it off. F6 a second time is instant while Henry's dice stay the same.
+  1.1.0  - F6 shows which six of Henry's dice make the strongest set.
+         - Better play with mixed dice: Henry now works with every single die instead of their average. He no
+           longer presses his luck as if all six were as good as the last ones left, and he keeps his loaded
+           dice in play. (Simulated, same dice on both sides: 56% of games won against 1.0.0 with two
+           weighted and four ordinary dice, 68% with four Grozav's and two weighted; no change with six equal dice.)
+         - A devil's head no longer counts as 100 points on its own; it only completes combinations.
   1.0.0  - First release (the 0.1.1 test build, unchanged in play). DebugLog is off by default.
   0.1.1  - Dice set aside earlier in the turn stay out of play. The start/stop key is F3.
   0.1.0  - First test build.
