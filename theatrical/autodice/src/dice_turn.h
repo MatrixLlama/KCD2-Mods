@@ -58,14 +58,11 @@ inline bool pass_with(const Context& cx, const ThrowView& v, const Decision& d, 
     int t2 = turn + gameScore;
     if (t2 >= cx.need()) return true;
     double vPass = bank_value(cx, t2);
-    std::vector<const Die*> all, rest;
-    for (auto& x : v.free) all.push_back(&x);
-    for (auto& x : v.aside) all.push_back(&x);
+    std::vector<Die> all = v.free; all.insert(all.end(), v.aside.begin(), v.aside.end());
+    std::vector<int> rest;
     for (size_t i = 0; i < v.free.size(); i++)
-        if (std::find(d.hold.begin(), d.hold.end(), (int)i) == d.hold.end()) rest.push_back(&v.free[i]);
-    Dist dAll = avg_dist(all);
-    int left = (int)rest.size();
-    double vThrow = value_table(cx, left ? avg_dist(rest) : dAll, dAll).roll_value(cx, left ? left : 6, t2);
+        if (std::find(d.hold.begin(), d.hold.end(), (int)i) == d.hold.end()) rest.push_back((int)i);
+    double vThrow = exact_table(cx, all).throw_value(rest, t2);
     return vPass >= vThrow;
 }
 
