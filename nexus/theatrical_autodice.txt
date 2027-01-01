@@ -5,7 +5,7 @@ CATEGORY
 Gameplay
 
 VERSION
-1.0.0
+1.1.0
 
 SUMMARY (242/350 characters)
 Henry plays his own turns at dice while you watch: after every throw he sets aside the dice worth keeping, then throws again or passes, with the same game actions you use. The game throws, scores and pays; Henry can lose. F3 starts and stops.
@@ -20,9 +20,12 @@ The game throws the dice, with each die's own weights, scores them, calls busts 
 [b]How he decides[/b]
 For each throw the mod weighs every way of setting dice aside against what the dice he would throw next are likely to roll (it knows the side weights of Henry's own dice, so a lucky die is worth keeping in play), how far he is from the target score, and how close the opponent is to winning. Far ahead he plays it safe; when the opponent is about to win he presses on.
 
+[b]Which dice to bring[/b]
+Press [b]F6[/b] while the game's window for choosing your dice is open: the mod reads the real side weights of the dice Henry carries and picks the six that bank the most points per turn together. You still confirm the window. Anywhere else F6 just names them.
+
 [b]How to use[/b]
 [list=1]
-[*]Sit down to a game of dice as usual (choose your dice and badges, place the bet).
+[*]Sit down to a game of dice as usual. When the window for choosing your dice opens, press [b]F6[/b] to have the best six picked, or choose them yourself.
 [*]Press [b]F3[/b]. From then on Henry plays each of his turns himself. Press F3 again at any time to play by hand.
 [*]Badges are left to you: use one by hand whenever you like; Henry carries on afterwards.
 [/list]
@@ -44,8 +47,11 @@ Only download our mods from Nexus Mods (Flubbermunchkin) or our GitHub. They nev
 [b]Settings[/b] ([i]Mods\theatrical_autodice\KCSE\Plugins\kcd2_autodice.ini[/i])
 [list]
 [*][b]Play=F3[/b]: start / stop (F1-F12, a letter or digit, or a symbol key such as ])
+[*][b]Best=F6[/b]: pick the best six dice (dice window open) or just name them (anywhere else)
 [*][b]SpeedPercent=100[/b]: how fast Henry plays (50 = slow and deliberate, 200 = brisk)
 [*][b]RiskPercent=100[/b]: above 100 he presses on more, below 100 he banks sooner
+[*][b]PickBest=1[/b]: 0 = F6 only names the best six
+[*][b]PickAlways=0[/b]: 1 = pick them without F6 every time the dice window opens
 [*][b]DebugLog=0[/b]: 1 = detailed log for bug reports
 [/list]
 
