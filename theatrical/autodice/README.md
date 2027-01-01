@@ -9,6 +9,7 @@ in this repository (signature + RTTI resolution, fail-safe when the game changes
 |---|---|
 | `src/autodice.cpp` | the plugin (`kcd2_autodice.dll`), F3 starts/stops |
 | `src/dice_engine.h` | scoring rules and the decision engine (portable C++, no game code) |
+| `src/dice_pick.h` | which six of the dice Henry carries to bring (F6; `autodice.cpp` picks them in the game's dice window) |
 | `src/kcd2_common.h` | copy of the repository's shared runtime (unchanged) |
 | `tools/dicesim.cpp` | engine tests and whole-game simulations against simple strategies |
 | `tools/check_sigs.py` | resolves every signature against a WHGame.dll without Windows |
